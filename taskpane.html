@@ -1,0 +1,785 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="X-UA-Compatible" content="IE=Edge">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chart Value Reader</title>
+
+<!-- Office.js — must be first -->
+<script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+<!-- Tesseract.js — in-browser OCR, no server needed -->
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+
+<style>
+/* ── Reset & Base ── */
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Segoe UI',Arial,sans-serif;font-size:13px;color:#201f1e;background:#faf9f8;min-height:100vh;display:flex;flex-direction:column}
+
+/* ── Header ── */
+.hdr{background:#1e7145;color:#fff;padding:10px 14px;flex-shrink:0}
+.hdr h1{font-size:15px;font-weight:600;display:flex;align-items:center;gap:6px}
+.hdr p{font-size:11px;opacity:.8;margin-top:2px}
+
+/* ── Scroll body ── */
+.body{flex:1;overflow-y:auto;padding:12px}
+
+/* ── Upload zone ── */
+.upload-zone{border:2px dashed #b3b0ad;border-radius:4px;padding:18px 12px;text-align:center;cursor:pointer;background:#fff;margin-bottom:10px;transition:border-color .15s,background .15s}
+.upload-zone:hover,.upload-zone.over{border-color:#1e7145;background:#f0f9f4}
+.upload-zone svg{display:block;margin:0 auto 8px}
+.upload-zone p{font-size:12px;color:#605e5c;line-height:1.4}
+.upload-zone strong{color:#1e7145}
+#fileInput{display:none}
+
+/* ── Preview ── */
+.preview-wrap{background:#fff;border:1px solid #e1dfdd;border-radius:4px;padding:6px;margin-bottom:10px;text-align:center;display:none}
+#previewCanvas{max-width:100%;max-height:180px;border-radius:2px}
+
+/* ── Override panel ── */
+.override{background:#fff;border:1px solid #e1dfdd;border-radius:4px;padding:10px;margin-bottom:10px;display:none}
+.override .row{display:flex;gap:8px;margin-top:6px}
+.override .col{flex:1}
+.override label{font-size:11px;color:#605e5c;display:block;margin-bottom:3px}
+.override input{width:100%;border:1px solid #c8c6c4;border-radius:2px;padding:5px 7px;font-size:12px}
+.override input:focus{outline:1px solid #1e7145;border-color:#1e7145}
+.override .hint{font-size:11px;color:#a19f9d;margin-top:5px}
+
+/* ── Buttons ── */
+.btn{display:block;width:100%;padding:8px;font-size:13px;font-weight:600;border:none;border-radius:2px;cursor:pointer;margin-bottom:8px;transition:background .15s}
+.btn-green{background:#1e7145;color:#fff}
+.btn-green:hover{background:#165d37}
+.btn-green:disabled{background:#a0a0a0;cursor:not-allowed}
+.btn-outline{background:#fff;color:#1e7145;border:1px solid #1e7145}
+.btn-outline:hover{background:#f0f9f4}
+.btn-outline:disabled{color:#a0a0a0;border-color:#a0a0a0;cursor:not-allowed}
+
+/* ── Status bar ── */
+.status{background:#fff;border:1px solid #e1dfdd;border-radius:4px;padding:8px 10px;font-size:12px;color:#605e5c;margin-bottom:10px;display:none}
+.status.show{display:block}
+.status.err{border-color:#c50f1f;color:#c50f1f;background:#fde7e9}
+.status.ok{border-color:#107c10;color:#107c10;background:#dff6dd}
+.prog{height:3px;background:#e1dfdd;border-radius:2px;margin-top:6px;overflow:hidden}
+.prog-fill{height:100%;background:#1e7145;border-radius:2px;transition:width .3s ease}
+
+/* ── Results ── */
+.results{display:none}
+.results.show{display:block}
+.section-label{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:#605e5c;margin-bottom:6px}
+
+/* ── Table ── */
+.tbl-wrap{background:#fff;border:1px solid #e1dfdd;border-radius:4px;overflow:hidden;margin-bottom:10px}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th{background:#f3f2f1;padding:6px 8px;text-align:left;font-weight:600;color:#323130;border-bottom:1px solid #e1dfdd;white-space:nowrap}
+td{padding:5px 8px;border-bottom:1px solid #f3f2f1;vertical-align:middle}
+tr:last-child td{border-bottom:none}
+.tbl-input{width:100%;border:1px solid #e1dfdd;border-radius:2px;padding:3px 5px;font-size:12px;font-family:inherit;background:#faf9f8}
+.tbl-input:focus{outline:1px solid #1e7145;border-color:#1e7145;background:#fff}
+.tbl-num{text-align:right}
+
+/* ── Confidence badges ── */
+.badge{font-size:10px;padding:2px 6px;border-radius:2px;font-weight:600;white-space:nowrap}
+.hi{background:#dff6dd;color:#107c10}
+.md{background:#fff4ce;color:#7a6c00}
+.lo{background:#fde7e9;color:#c50f1f}
+
+/* ── Info box ── */
+.info-box{background:#f3f2f1;border-radius:4px;padding:8px 10px;font-size:11px;color:#605e5c;margin-bottom:10px;line-height:1.6}
+.info-box strong{color:#323130;display:block;margin-bottom:3px;font-size:12px}
+.info-box li{margin-left:14px;margin-bottom:2px}
+.warn-line{color:#7a6c00}
+.ok-line{color:#107c10}
+
+/* ── Insert section ── */
+.insert-opts{margin-bottom:8px}
+.radio-row{display:flex;align-items:center;gap:6px;margin-bottom:4px;font-size:12px;cursor:pointer}
+.radio-row input{accent-color:#1e7145;cursor:pointer}
+.cell-row{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.cell-row label{font-size:12px;color:#605e5c;white-space:nowrap}
+.cell-row input{flex:1;border:1px solid #c8c6c4;border-radius:2px;padding:5px 7px;font-size:12px}
+.cell-row input:focus{outline:1px solid #1e7145;border-color:#1e7145}
+
+/* ── Divider ── */
+.divider{height:1px;background:#e1dfdd;margin:10px 0}
+
+/* ── Footer ── */
+.ftr{padding:6px 12px;font-size:10px;color:#a19f9d;text-align:center;border-top:1px solid #e1dfdd;flex-shrink:0}
+</style>
+</head>
+<body>
+
+<div class="hdr">
+  <h1>
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+      <rect x="1" y="7" width="3" height="8" rx="1" fill="white" opacity=".9"/>
+      <rect x="6" y="4" width="3" height="11" rx="1" fill="white" opacity=".9"/>
+      <rect x="11" y="1" width="3" height="14" rx="1" fill="white" opacity=".9"/>
+    </svg>
+    Chart Value Reader
+  </h1>
+  <p>Extract bar values from column chart images — no data labels needed</p>
+</div>
+
+<div class="body">
+
+  <!-- Upload -->
+  <div class="upload-zone" id="uploadZone">
+    <svg width="32" height="32" viewBox="0 0 32 32" fill="none">
+      <rect width="32" height="32" rx="4" fill="#f0f9f4"/>
+      <path d="M16 8v12M10 14l6-6 6 6" stroke="#1e7145" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M7 24h18" stroke="#1e7145" stroke-width="2" stroke-linecap="round"/>
+    </svg>
+    <p><strong>Click to upload</strong> or drag &amp; drop<br>PNG · JPG · BMP · WebP</p>
+    <input type="file" id="fileInput" accept="image/*">
+  </div>
+
+  <!-- Preview -->
+  <div class="preview-wrap" id="previewWrap">
+    <canvas id="previewCanvas"></canvas>
+  </div>
+
+  <!-- Y-axis override -->
+  <div class="override" id="overridePanel">
+    <div class="section-label">Y-axis override (optional)</div>
+    <div class="row">
+      <div class="col">
+        <label>Y-axis Min</label>
+        <input type="number" id="yMin" placeholder="Auto-detect">
+      </div>
+      <div class="col">
+        <label>Y-axis Max</label>
+        <input type="number" id="yMax" placeholder="Auto-detect">
+      </div>
+    </div>
+    <div class="hint">Fill these if OCR fails to read axis numbers</div>
+  </div>
+
+  <!-- Analyze button -->
+  <button class="btn btn-green" id="analyzeBtn" disabled>Analyze Chart</button>
+
+  <!-- Status -->
+  <div class="status" id="statusBox">
+    <span id="statusText"></span>
+    <div class="prog"><div class="prog-fill" id="progFill" style="width:0%"></div></div>
+  </div>
+
+  <!-- Results -->
+  <div class="results" id="results">
+
+    <div class="section-label">Estimated values <span id="editHint" style="font-size:10px;font-weight:400;text-transform:none;letter-spacing:0;color:#a19f9d">— edit any cell to correct</span></div>
+
+    <div class="tbl-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Category</th>
+            <th>Group</th>
+            <th style="text-align:right">Value</th>
+            <th>Conf.</th>
+          </tr>
+        </thead>
+        <tbody id="resultsBody"></tbody>
+      </table>
+    </div>
+
+    <div class="info-box" id="infoBox"></div>
+
+    <div class="divider"></div>
+
+    <div class="section-label">Insert into Excel</div>
+
+    <div class="insert-opts">
+      <label class="radio-row"><input type="radio" name="mode" value="full" checked> Group + Category + Value (3 columns)</label>
+      <label class="radio-row"><input type="radio" name="mode" value="catval"> Category + Value (2 columns)</label>
+      <label class="radio-row"><input type="radio" name="mode" value="valonly"> Values only (1 column)</label>
+    </div>
+
+    <div class="cell-row">
+      <label>Start cell:</label>
+      <input type="text" id="startCell" value="A1" maxlength="10" style="max-width:80px">
+    </div>
+
+    <button class="btn btn-green" id="insertBtn">Insert into Sheet</button>
+    <button class="btn btn-outline" id="csvBtn">Download as CSV</button>
+    <button class="btn btn-outline" id="reanalyzeBtn">Reanalyze</button>
+
+  </div>
+
+</div><!-- /body -->
+
+<div class="ftr">Chart Value Reader · Phase 1 · Vertical Column Charts</div>
+
+<!-- Hidden full-res processing canvas -->
+<canvas id="procCanvas" style="display:none"></canvas>
+
+<script>
+// ═══════════════════════════════════════════════════════════════
+// CHART VALUE READER — Complete pipeline
+// Runs entirely in the browser — no server, no Python install
+// Uses: Canvas API (built-in) + Tesseract.js (CDN OCR)
+// ═══════════════════════════════════════════════════════════════
+
+"use strict";
+
+let uploadedImg    = null;
+let estimatedRows  = [];
+let isOfficeReady  = false;
+
+// ── Office init ──────────────────────────────────────────────
+if (typeof Office !== "undefined") {
+  Office.onReady(() => { isOfficeReady = true; });
+} else {
+  // Fallback for testing outside Excel (browser)
+  isOfficeReady = false;
+}
+
+// ── DOM refs ─────────────────────────────────────────────────
+const uploadZone   = document.getElementById("uploadZone");
+const fileInput    = document.getElementById("fileInput");
+const previewWrap  = document.getElementById("previewWrap");
+const previewCanvas= document.getElementById("previewCanvas");
+const overridePanel= document.getElementById("overridePanel");
+const analyzeBtn   = document.getElementById("analyzeBtn");
+const statusBox    = document.getElementById("statusBox");
+const statusText   = document.getElementById("statusText");
+const progFill     = document.getElementById("progFill");
+const resultsDiv   = document.getElementById("results");
+const resultsBody  = document.getElementById("resultsBody");
+const infoBox      = document.getElementById("infoBox");
+const insertBtn    = document.getElementById("insertBtn");
+const csvBtn       = document.getElementById("csvBtn");
+const reanalyzeBtn = document.getElementById("reanalyzeBtn");
+
+// ── Upload handling ───────────────────────────────────────────
+uploadZone.addEventListener("click", () => fileInput.click());
+uploadZone.addEventListener("dragover", e => { e.preventDefault(); uploadZone.classList.add("over"); });
+uploadZone.addEventListener("dragleave", () => uploadZone.classList.remove("over"));
+uploadZone.addEventListener("drop", e => {
+  e.preventDefault(); uploadZone.classList.remove("over");
+  const f = e.dataTransfer.files[0];
+  if (f && f.type.startsWith("image/")) loadFile(f);
+});
+fileInput.addEventListener("change", e => { if (e.target.files[0]) loadFile(e.target.files[0]); });
+
+function loadFile(file) {
+  const reader = new FileReader();
+  reader.onload = ev => {
+    const img = new Image();
+    img.onload = () => {
+      uploadedImg = img;
+
+      // Draw preview
+      const maxW = 280, maxH = 180;
+      const scale = Math.min(1, maxW / img.width, maxH / img.height);
+      previewCanvas.width  = img.width  * scale;
+      previewCanvas.height = img.height * scale;
+      previewCanvas.getContext("2d").drawImage(img, 0, 0, previewCanvas.width, previewCanvas.height);
+
+      previewWrap.style.display  = "block";
+      overridePanel.style.display= "block";
+      analyzeBtn.disabled        = false;
+      resultsDiv.classList.remove("show");
+      clearStatus();
+    };
+    img.src = ev.target.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+// ── Analyze button ────────────────────────────────────────────
+analyzeBtn.addEventListener("click", runAnalysis);
+reanalyzeBtn.addEventListener("click", runAnalysis);
+
+async function runAnalysis() {
+  if (!uploadedImg) return;
+  analyzeBtn.disabled = true;
+  resultsDiv.classList.remove("show");
+
+  try {
+    // 1 — Prepare full-res canvas (min 900px wide for accuracy)
+    setStatus("Preprocessing image…", 8);
+    const proc = document.getElementById("procCanvas");
+    const scaleFactor = Math.max(1, 900 / uploadedImg.width);
+    proc.width  = Math.round(uploadedImg.width  * scaleFactor);
+    proc.height = Math.round(uploadedImg.height * scaleFactor);
+    const ctx = proc.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(uploadedImg, 0, 0, proc.width, proc.height);
+    const W = proc.width, H = proc.height;
+    const imgData = ctx.getImageData(0, 0, W, H);
+
+    // 2 — Detect axes
+    setStatus("Detecting chart axes…", 20);
+    const axes = detectAxes(imgData, W, H);
+    if (!axes) throw new Error("Could not detect chart axes. Try an image with a visible axis border, or enter Y-axis min/max manually.");
+    const { baselineY, yAxisX } = axes;
+
+    // 3 — OCR Y-axis or use override
+    setStatus("Reading Y-axis labels…", 38);
+    let ticks = [];
+    const yMinVal = parseFloat(document.getElementById("yMin").value);
+    const yMaxVal = parseFloat(document.getElementById("yMax").value);
+
+    if (!isNaN(yMinVal) && !isNaN(yMaxVal)) {
+      // User-supplied scale
+      ticks = [
+        { pixel_y: baselineY, value: yMinVal },
+        { pixel_y: 1,         value: yMaxVal }
+      ];
+    } else {
+      ticks = await ocrYAxis(proc, yAxisX, baselineY, scaleFactor);
+      if (ticks.length < 2) {
+        ticks = gridlineInference(imgData, W, H, yAxisX, baselineY);
+      }
+      if (ticks.length < 2) {
+        throw new Error("Could not read Y-axis numbers. Please enter Y-axis Min and Max values above and try again.");
+      }
+    }
+
+    // 4 — Calibrate scale
+    setStatus("Calibrating scale…", 55);
+    const cal = calibrate(ticks);
+
+    // 5 — Detect bars
+    setStatus("Detecting bars…", 68);
+    const bars = detectBars(imgData, W, H, yAxisX, baselineY);
+    if (bars.length === 0) throw new Error("No bars detected. Ensure the chart has clearly coloured bars on a white/light background.");
+
+    // 6 — Estimate values
+    setStatus("Estimating values…", 85);
+    estimatedRows = buildResults(bars, cal, baselineY, cal.r2);
+
+    // 7 — Render
+    setStatus("Done — review and edit values below.", 100, "ok");
+    renderTable(estimatedRows, cal, ticks);
+
+  } catch(err) {
+    setStatus(err.message, 0, "err");
+  }
+
+  analyzeBtn.disabled = false;
+}
+
+// ═══════════════════════════════════════════════════════════════
+// AXIS DETECTION
+// Scans for the longest dark horizontal/vertical line segments
+// ═══════════════════════════════════════════════════════════════
+function detectAxes(imgData, W, H) {
+  const d = imgData.data;
+
+  function gray(x, y) {
+    const i = (y * W + x) * 4;
+    return 0.299 * d[i] + 0.587 * d[i+1] + 0.114 * d[i+2];
+  }
+
+  // X-axis: longest dark horizontal run in bottom 55% of image
+  let baselineY = -1, bestH = 0;
+  for (let y = H - 1; y >= H * 0.45; y--) {
+    let run = 0, maxRun = 0;
+    for (let x = 0; x < W; x++) {
+      if (gray(x, y) < 160) { run++; maxRun = Math.max(maxRun, run); }
+      else run = 0;
+    }
+    if (maxRun > bestH && maxRun > W * 0.15) { bestH = maxRun; baselineY = y; }
+  }
+
+  // Y-axis: longest dark vertical run in left 40% of image
+  let yAxisX = -1, bestV = 0;
+  for (let x = 0; x < W * 0.40; x++) {
+    let run = 0, maxRun = 0;
+    for (let y = 0; y < H; y++) {
+      if (gray(x, y) < 160) { run++; maxRun = Math.max(maxRun, run); }
+      else run = 0;
+    }
+    if (maxRun > bestV && maxRun > H * 0.15) { bestV = maxRun; yAxisX = x; }
+  }
+
+  if (baselineY < 0 || yAxisX < 0) return null;
+
+  // Push inward past the axis lines themselves
+  return { baselineY: baselineY - 1, yAxisX: yAxisX + 3 };
+}
+
+// ═══════════════════════════════════════════════════════════════
+// OCR — Y-AXIS TICK LABELS
+// Crops the left strip and runs Tesseract.js in digit mode
+// ═══════════════════════════════════════════════════════════════
+async function ocrYAxis(procCanvas, yAxisX, baselineY, scaleFactor) {
+  const cropW = Math.max(yAxisX - 2, 40);
+  const cropH = Math.max(baselineY, 40);
+
+  // Create 2× upscaled crop for better OCR
+  const crop = document.createElement("canvas");
+  crop.width  = cropW * 2;
+  crop.height = cropH * 2;
+  const cc = crop.getContext("2d");
+  cc.scale(2, 2);
+  cc.fillStyle = "#fff";
+  cc.fillRect(0, 0, cropW, cropH);
+  cc.drawImage(procCanvas, 0, 0, cropW, cropH, 0, 0, cropW, cropH);
+
+  // Binarise (makes OCR more reliable)
+  const ci = cc.getImageData(0, 0, crop.width, crop.height);
+  const cd = ci.data;
+  for (let i = 0; i < cd.length; i += 4) {
+    const g = 0.299*cd[i] + 0.587*cd[i+1] + 0.114*cd[i+2];
+    const v = g < 140 ? 0 : 255;
+    cd[i] = cd[i+1] = cd[i+2] = v;
+  }
+  cc.putImageData(ci, 0, 0);
+
+  try {
+    const result = await Tesseract.recognize(crop, "eng", {
+      tessedit_char_whitelist: "0123456789.,-",
+      tessedit_pageseg_mode: "6",
+      logger: () => {}
+    });
+
+    const ticks = [];
+    for (const w of result.data.words) {
+      const raw = w.text.trim().replace(/,/g, "");
+      const val = parseFloat(raw);
+      if (!isNaN(val)) {
+        // bbox is in 2× scale → halve to match procCanvas coords
+        const py = (w.bbox.y0 + w.bbox.y1) / 4;
+        ticks.push({ pixel_y: py, value: val });
+      }
+    }
+    return ticks;
+  } catch(e) {
+    console.warn("OCR error:", e);
+    return [];
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════
+// GRIDLINE INFERENCE FALLBACK
+// When OCR fails: detect evenly-spaced horizontal gridlines
+// and assign ordinal values (1, 2, 3…)
+// ═══════════════════════════════════════════════════════════════
+function gridlineInference(imgData, W, H, yAxisX, baselineY) {
+  const d = imgData.data;
+  const plotW = W - yAxisX;
+  const rows = [];
+
+  for (let y = 5; y < baselineY - 5; y++) {
+    let lightPx = 0;
+    for (let x = yAxisX; x < W; x++) {
+      const i = (y * W + x) * 4;
+      const g = 0.299*d[i] + 0.587*d[i+1] + 0.114*d[i+2];
+      if (g > 210) lightPx++;
+    }
+    if (lightPx / plotW > 0.65) rows.push(y);
+  }
+
+  // Cluster — keep one row per gridline
+  const lines = [];
+  let prev = -20;
+  for (const y of rows) {
+    if (y - prev > 8) { lines.push(y); prev = y; }
+  }
+
+  if (lines.length < 2) return [];
+
+  // Assign values top-down: line[0] = top = highest value
+  const n = lines.length;
+  return lines.map((py, i) => ({ pixel_y: py, value: n - i }));
+}
+
+// ═══════════════════════════════════════════════════════════════
+// SCALE CALIBRATION
+// Fits a linear model: value = slope × pixel_y + intercept
+// ═══════════════════════════════════════════════════════════════
+function calibrate(ticks) {
+  if (ticks.length === 2) {
+    const [a, b] = ticks;
+    const slope = (a.value - b.value) / (a.pixel_y - b.pixel_y);
+    const intercept = a.value - slope * a.pixel_y;
+    return { slope, intercept, r2: 1.0,
+             yMin: Math.min(a.value, b.value),
+             yMax: Math.max(a.value, b.value) };
+  }
+
+  // Least-squares linear regression
+  const n = ticks.length;
+  const xs = ticks.map(t => t.pixel_y);
+  const ys = ticks.map(t => t.value);
+  const xM = xs.reduce((a,b)=>a+b)/n;
+  const yM = ys.reduce((a,b)=>a+b)/n;
+  let num = 0, den = 0;
+  for (let i = 0; i < n; i++) { num += (xs[i]-xM)*(ys[i]-yM); den += (xs[i]-xM)**2; }
+  const slope = num / den;
+  const intercept = yM - slope * xM;
+
+  // R²
+  const ssTot = ys.reduce((s,y)=>s+(y-yM)**2, 0);
+  const ssRes = ys.reduce((s,y,i)=>s+(y-(slope*xs[i]+intercept))**2, 0);
+  const r2 = 1 - ssRes/ssTot;
+
+  return { slope, intercept, r2,
+           yMin: Math.min(...ys),
+           yMax: Math.max(...ys) };
+}
+
+// ═══════════════════════════════════════════════════════════════
+// BAR DETECTION
+// For each pixel column in the plot area, scans upward from
+// baseline and records where a "bar colour" begins.
+// Bars = connected horizontal spans of detected top-pixels.
+// ═══════════════════════════════════════════════════════════════
+function detectBars(imgData, W, H, yAxisX, baselineY) {
+  const d = imgData.data;
+  const plotLeft  = yAxisX + 1;
+  const plotRight = W - 3;
+  const plotTop   = Math.round(H * 0.04);
+
+  // Column scan: find topmost bar pixel in each column
+  const colTops = new Int32Array(W).fill(-1);
+
+  for (let x = plotLeft; x < plotRight; x++) {
+    for (let y = plotTop; y < baselineY; y++) {
+      const i = (y * W + x) * 4;
+      if (isBar(d[i], d[i+1], d[i+2])) { colTops[x] = y; break; }
+    }
+  }
+
+  // Remove gridlines: if a run of colTops has the same y across many columns → gridline, skip
+  removeGridlineArtifacts(colTops, plotLeft, plotRight);
+
+  // Group contiguous columns into individual bars (gap > 8px → new bar)
+  const bars = [];
+  let start = -1, runs = [];
+
+  for (let x = plotLeft; x <= plotRight; x++) {
+    const atEnd = (x === plotRight);
+    if (!atEnd && colTops[x] >= 0) {
+      if (start < 0) { start = x; runs = []; }
+      runs.push(colTops[x]);
+    } else {
+      if (start >= 0 && runs.length >= 6) {
+        // Compute top as median of the middle 50% of runs (robust)
+        const sorted = [...runs].sort((a,b)=>a-b);
+        const q1 = sorted[Math.floor(sorted.length*0.25)];
+        const q3 = sorted[Math.floor(sorted.length*0.75)];
+        const mid = runs.filter(v=>v>=q1&&v<=q3);
+        const topY = mid.length ? mid.reduce((a,b)=>a+b)/mid.length : sorted[Math.floor(sorted.length/2)];
+        const color = sampleColor(d, W, start, x-1, topY, baselineY);
+        bars.push({ left: start, right: x-1, topY: Math.round(topY), centerX: (start+x-1)/2, color });
+      }
+      start = -1; runs = [];
+    }
+  }
+
+  return bars;
+}
+
+function isBar(r, g, b) {
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const sat = max === 0 ? 0 : (max - min) / max;
+  const bri = max / 255;
+  // Must be coloured (sat > 0.12), not too dark, not near-white
+  return sat > 0.12 && bri > 0.22 && bri < 0.97 && max > 45;
+}
+
+function removeGridlineArtifacts(colTops, left, right) {
+  // Build frequency map of top-y values across all columns
+  const freq = {};
+  for (let x = left; x < right; x++) {
+    if (colTops[x] >= 0) freq[colTops[x]] = (freq[colTops[x]]||0) + 1;
+  }
+  // If a y value appears in > 60% of columns → it's a gridline
+  const span = right - left;
+  for (const [y, count] of Object.entries(freq)) {
+    if (count / span > 0.60) {
+      for (let x = left; x < right; x++) {
+        if (colTops[x] === +y) colTops[x] = -1;
+      }
+    }
+  }
+}
+
+function sampleColor(d, W, x1, x2, topY, baselineY) {
+  const mx = Math.round((x1+x2)/2);
+  const my = Math.round((topY + baselineY) / 2);
+  const i  = (my * W + mx) * 4;
+  return [d[i], d[i+1], d[i+2]];
+}
+
+// ═══════════════════════════════════════════════════════════════
+// VALUE ESTIMATION + GROUP ASSIGNMENT
+// ═══════════════════════════════════════════════════════════════
+function buildResults(bars, cal, baselineY, r2) {
+  const rows = [];
+  let groupNum = 1;
+  let prevRight = -1;
+  const GAP = 22; // px gap between groups
+
+  bars.forEach((bar, idx) => {
+    const gap = prevRight >= 0 ? bar.left - prevRight : 0;
+    if (gap > GAP && prevRight >= 0) groupNum++;
+    prevRight = bar.right;
+
+    const rawValue = cal.slope * bar.topY + cal.intercept;
+    const value    = Math.round(rawValue * 10) / 10;
+
+    // Confidence score
+    const barW      = bar.right - bar.left;
+    const wScore    = Math.min(1, barW / 28);
+    const r2Score   = Math.min(1, Math.max(0, r2));
+    const heightPct = 1 - bar.topY / baselineY;
+    const hScore    = heightPct > 0.03 ? 1 : 0.5;
+    const conf      = Math.round((wScore*0.25 + r2Score*0.55 + hScore*0.20) * 100) / 100;
+
+    rows.push({ category: `Bar ${idx+1}`, group: `Group ${groupNum}`,
+                value, confidence: conf, bar });
+  });
+
+  return rows;
+}
+
+// ═══════════════════════════════════════════════════════════════
+// RENDER TABLE
+// ═══════════════════════════════════════════════════════════════
+function renderTable(rows, cal, ticks) {
+  resultsBody.innerHTML = "";
+
+  rows.forEach((r, i) => {
+    const c     = r.confidence;
+    const cls   = c >= 0.75 ? "hi" : c >= 0.55 ? "md" : "lo";
+    const label = c >= 0.75 ? "High" : c >= 0.55 ? "Med" : "Low";
+    const tr    = document.createElement("tr");
+    tr.innerHTML = `
+      <td><input class="tbl-input" id="cat_${i}" value="${r.category}"></td>
+      <td style="color:#605e5c;white-space:nowrap">${r.group}</td>
+      <td class="tbl-num"><input class="tbl-input tbl-num" id="val_${i}" type="number" step="0.1" value="${r.value}" style="max-width:70px"></td>
+      <td><span class="badge ${cls}">${label} ${(c*100).toFixed(0)}%</span></td>`;
+    resultsBody.appendChild(tr);
+  });
+
+  const yMin   = Math.min(...ticks.map(t=>t.value)).toFixed(1);
+  const yMax   = Math.max(...ticks.map(t=>t.value)).toFixed(1);
+  const groups = [...new Set(rows.map(r=>r.group))].length;
+  const r2ok   = cal.r2 >= 0.97;
+
+  infoBox.innerHTML = `
+    <strong>Assumptions &amp; diagnostics</strong>
+    <ul>
+      <li>Y-axis range: <b>${yMin}</b> – <b>${yMax}</b></li>
+      <li>Scale calibration R²: <b>${cal.r2.toFixed(3)}</b> &nbsp;
+        <span class="${r2ok?"ok-line":"warn-line"}">${r2ok?"✓ Good fit":"⚠ Low — enter Y-axis min/max manually for better accuracy"}</span></li>
+      <li>${rows.length} bar(s) detected in ${groups} group(s)</li>
+      <li>Category names are auto-labelled — <b>edit the Category column</b> above</li>
+      <li>Values are estimates ±0.5–1 unit depending on image resolution</li>
+    </ul>`;
+
+  resultsDiv.classList.add("show");
+}
+
+// ═══════════════════════════════════════════════════════════════
+// READ EDITED VALUES FROM TABLE
+// ═══════════════════════════════════════════════════════════════
+function getEditedRows() {
+  return estimatedRows.map((r, i) => ({
+    group:    r.group,
+    category: document.getElementById(`cat_${i}`)?.value ?? r.category,
+    value:    parseFloat(document.getElementById(`val_${i}`)?.value ?? r.value) || r.value
+  }));
+}
+
+// ═══════════════════════════════════════════════════════════════
+// INSERT INTO EXCEL
+// ═══════════════════════════════════════════════════════════════
+insertBtn.addEventListener("click", async () => {
+  const rows     = getEditedRows();
+  const mode     = document.querySelector('input[name="mode"]:checked').value;
+  const cellRef  = document.getElementById("startCell").value.trim() || "A1";
+
+  if (!isOfficeReady || typeof Excel === "undefined") {
+    setStatus("Excel not connected — downloading CSV instead.", 100, "ok");
+    downloadCSV(rows, mode);
+    return;
+  }
+
+  try {
+    await Excel.run(async ctx => {
+      const sheet = ctx.workbook.worksheets.getActiveWorksheet();
+      const m = cellRef.match(/^([A-Za-z]+)(\d+)$/);
+      if (!m) throw new Error("Invalid cell reference");
+      const col0 = letterToColIdx(m[1].toUpperCase());
+      const row0 = parseInt(m[2]) - 1; // 0-based
+
+      // Write header
+      if (mode === "full") {
+        writeCell(sheet, row0,   col0,   "Group");
+        writeCell(sheet, row0,   col0+1, "Category");
+        writeCell(sheet, row0,   col0+2, "Estimated Value");
+        rows.forEach((r, i) => {
+          writeCell(sheet, row0+1+i, col0,   r.group);
+          writeCell(sheet, row0+1+i, col0+1, r.category);
+          writeCell(sheet, row0+1+i, col0+2, r.value);
+        });
+      } else if (mode === "catval") {
+        writeCell(sheet, row0,   col0,   "Category");
+        writeCell(sheet, row0,   col0+1, "Estimated Value");
+        rows.forEach((r, i) => {
+          writeCell(sheet, row0+1+i, col0,   r.category);
+          writeCell(sheet, row0+1+i, col0+1, r.value);
+        });
+      } else {
+        writeCell(sheet, row0, col0, "Estimated Value");
+        rows.forEach((r, i) => writeCell(sheet, row0+1+i, col0, r.value));
+      }
+
+      await ctx.sync();
+      setStatus(`✓ ${rows.length} values inserted starting at ${cellRef}`, 100, "ok");
+    });
+  } catch(err) {
+    setStatus("Excel error: " + err.message, 0, "err");
+  }
+});
+
+function writeCell(sheet, row, col, value) {
+  sheet.getCell(row, col).values = [[value]];
+}
+
+function letterToColIdx(s) {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) n = n * 26 + s.charCodeAt(i) - 64;
+  return n - 1;
+}
+
+// ═══════════════════════════════════════════════════════════════
+// CSV DOWNLOAD — fallback when not inside Excel
+// ═══════════════════════════════════════════════════════════════
+csvBtn.addEventListener("click", () => {
+  const rows = getEditedRows();
+  const mode = document.querySelector('input[name="mode"]:checked').value;
+  downloadCSV(rows, mode);
+});
+
+function downloadCSV(rows, mode) {
+  let csv = "";
+  if (mode === "full")    csv = "Group,Category,Estimated Value\n" + rows.map(r=>`${r.group},${r.category},${r.value}`).join("\n");
+  if (mode === "catval")  csv = "Category,Estimated Value\n"        + rows.map(r=>`${r.category},${r.value}`).join("\n");
+  if (mode === "valonly") csv = "Estimated Value\n"                  + rows.map(r=>r.value).join("\n");
+  const a  = document.createElement("a");
+  a.href   = URL.createObjectURL(new Blob([csv], { type:"text/csv" }));
+  a.download="chart_values.csv";
+  a.click();
+}
+
+// ═══════════════════════════════════════════════════════════════
+// STATUS HELPER
+// ═══════════════════════════════════════════════════════════════
+function setStatus(msg, pct, type) {
+  statusText.textContent = msg;
+  progFill.style.width   = pct + "%";
+  statusBox.className    = "status show" + (type ? " "+type : "");
+}
+function clearStatus() {
+  statusBox.className = "status";
+}
+</script>
+
+</body>
+</html>
